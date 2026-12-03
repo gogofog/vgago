@@ -1,0 +1,56 @@
+name: Build Wexxyy Voice
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Find script
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Recurse -Filter *.py -File |
+            Where-Object { $_.FullName -notmatch '[\\/](\.github|\.git|venv|\.venv|build|dist)[\\/]' }
+          if (-not $files) { Write-Error "No .py files found in repo"; exit 1 }
+          $main = $files | Where-Object { Select-String -Path $_.FullName -Pattern 'def run_ui' -Quiet } | Select-Object -First 1
+          if (-not $main) { $main = $files | Select-Object -First 1 }
+          Write-Host "Using script: $($main.FullName)"
+          "SCRIPT_PATH=$($main.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Install deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install customtkinter sounddevice numpy scipy pyinstaller
+
+      - name: Check script compiles
+        run: python -m py_compile "$env:SCRIPT_PATH"
+
+      - name: Build exe
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed `
+            --name WexxyyVoice `
+            --collect-all customtkinter `
+            --collect-all sounddevice `
+            --collect-all _sounddevice_data `
+            --hidden-import scipy.signal `
+            --hidden-import scipy.special._cdflib `
+            "$env:SCRIPT_PATH"
+
+      - name: Check exe exists
+        shell: pwsh
+        run: if (!(Test-Path dist/WexxyyVoice.exe)) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WexxyyVoice
+          path: dist/WexxyyVoice.exe
